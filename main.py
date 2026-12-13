@@ -514,5 +514,22 @@ def index():
     return send_from_directory("static", "index.html")
 
 
+# ── 검색엔진용 파일 (사이트 루트에 있어야 인식된다) ───────────────
+@app.route("/robots.txt")
+def robots():
+    return send_from_directory("static", "robots.txt")
+
+
+@app.route("/sitemap.xml")
+def sitemap():
+    return send_from_directory("static", "sitemap.xml")
+
+
+# IndexNow(네이버·Bing 색인 요청) 소유 확인 키 — 공개용이라 비밀값이 아니다
+@app.route("/ccfe0cc5e1e985a7f8fc5917e6f40108.txt")
+def indexnow_key():
+    return send_from_directory("static", "indexnow.txt")
+
+
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=8000, debug=False, threaded=True)
