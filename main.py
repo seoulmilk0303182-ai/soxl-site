@@ -421,12 +421,19 @@ def collect_data():
 
 
 FAIL_BACKOFF = 15            # 조회 실패 후 이 시간 동안은 야후를 다시 두드리지 않는다
+LOCK_WAIT    = 20            # 다른 수집이 끝나길 기다리는 한도 — gunicorn 타임아웃(30초)보다 짧게
 _last_fail   = {"at": 0.0}
 
 
 def refresh_cache(tag="자동"):
     """수집 후 캐시에 저장. 동시 호출은 락으로 묶어 실제 수집은 한 번만."""
-    with _refresh_lock:
+    if not _refresh_lock.acquire(timeout=LOCK_WAIT):
+        with CACHE_LOCK:
+            cached = CACHE["data"]
+        if cached:
+            return cached
+        raise RuntimeError("시세 수집이 아직 끝나지 않음")
+    try:
         with CACHE_LOCK:
             cached = CACHE["data"]
         now = time.time()
@@ -447,6 +454,8 @@ def refresh_cache(tag="자동"):
         with CACHE_LOCK:
             CACHE["data"] = data
         return data
+    finally:
+        _refresh_lock.release()
 
 
 # ── 백그라운드 워커 ───────────────────────────────────────────────
@@ -469,9 +478,29 @@ def background_worker():
                 print(f"[ERROR] 자동갱신 실패: {e}")
 
 
-# 서버 기동을 막지 않도록 첫 수집은 백그라운드에서
-threading.Thread(target=lambda: refresh_cache("시작"), daemon=True).start()
-threading.Thread(target=background_worker, daemon=True).start()
+def first_fetch():
+    try:
+        refresh_cache("시작")
+    except Exception as e:
+        print(f"[ERROR] 첫 수집 실패: {e}")
+
+
+# import 시점에 스레드를 띄우면 안 된다. Render 는 gunicorn 을 --preload 로 실행해
+# 마스터가 이 파일을 import 한 뒤 워커를 fork 하는데, 그 순간 수집 스레드가 _refresh_lock 을
+# 쥐고 있으면 워커에는 '영원히 안 풀리는 잠금'만 복제돼 첫 /api/data 가 30초 뒤 500 으로 죽는다.
+# (스레드는 fork 로 복제되지 않아 워커에서는 자동갱신도 돌지 않는다.)
+# 그래서 워커가 첫 요청을 받을 때 그 프로세스 안에서 시작한다.
+_bg_started = False
+
+
+@app.before_request
+def start_background():
+    global _bg_started
+    if _bg_started:
+        return
+    _bg_started = True
+    threading.Thread(target=first_fetch, daemon=True).start()
+    threading.Thread(target=background_worker, daemon=True).start()
 
 
 # ── Flask 라우트 ─────────────────────────────────────────────────
@@ -523,6 +552,12 @@ def robots():
 @app.route("/sitemap.xml")
 def sitemap():
     return send_from_directory("static", "sitemap.xml")
+
+
+# 구글 서치콘솔 소유 확인 파일 — 지우면 소유 확인이 풀린다
+@app.route("/google81daf0a0229355b4.html")
+def google_verification():
+    return send_from_directory("static", "google81daf0a0229355b4.html")
 
 
 # IndexNow(네이버·Bing 색인 요청) 소유 확인 키 — 공개용이라 비밀값이 아니다
