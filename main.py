@@ -5,6 +5,7 @@
   등락률은 모든 세션에서 직전 정규장 종가 대비로 직접 계산
 - 비중: iShares 공식 보유내역 CSV → stockanalysis → 내장 스냅샷
 - /api/data    → 유효하면 캐시 즉시, 만료됐으면 그 자리에서 갱신
+- /api/soxl-now → 장 마감 중 SOXL 추정가 (24시간 선물 기준, 없으면 price=null)
 - /api/refresh → 즉시 재수집 (수동 새로고침 버튼용) — 동시 요청은 하나로 합침
 - 백그라운드 워커: 10초 단위 체크 (장중 60초 / 마감 5분 주기 자동갱신)
 
@@ -507,6 +508,48 @@ def start_background():
     threading.Thread(target=background_worker, daemon=True).start()
 
 
+# ── 장 마감 중 SOXL 추정가 ────────────────────────────────────────
+# 야후는 프리장 전(한국 낮 시간) 가격을 주지 않고, 증권사 API 는 약관상 시세를 제3자에게 보여줄 수 없다.
+# 그래서 SOXL 을 따라 24시간 거래되는 무기한 선물(Hyperliquid, xyz:SOXL)의 가격을 '추정가'로 쓴다.
+# 실제 체결가가 아니므로 정규장 데이터(CACHE)와 절대 섞지 않고 따로 내려준다.
+PERP_URL     = "https://api.hyperliquid.xyz/info"
+PERP_COIN    = "xyz:SOXL"
+PERP_TTL     = 20     # 이 시간 안의 요청은 캐시로 답한다
+PERP_BACKOFF = 15     # 실패 후 재시도 간격
+PERP_MAX_AGE = 180    # 이보다 오래된 값은 '지금' 가격으로 보여주지 않는다
+PERP_MAX_CHG = 50     # 종가와 이만큼(%) 넘게 벌어지면 주식 분할 등 비정상으로 보고 숨긴다
+
+_perp      = {"price": 0.0, "at": 0.0, "tried": 0.0}
+_perp_lock = threading.Lock()
+
+
+def fetch_perp_price():
+    r = requests.post(PERP_URL, json={"type": "metaAndAssetCtxs", "dex": "xyz"}, timeout=5)
+    r.raise_for_status()
+    meta, ctxs = r.json()
+    for u, ctx in zip(meta["universe"], ctxs):
+        if u.get("name") == PERP_COIN and not u.get("isDelisted"):
+            price = _f(ctx.get("markPx"))
+            if price > 0:
+                return price
+    raise ValueError(f"{PERP_COIN} 가격 없음")
+
+
+def soxl_perp():
+    """(가격, 조회 시각). 쓸 만한 값이 없으면 (None, None)."""
+    with _perp_lock:
+        now = time.time()
+        if now - _perp["at"] >= PERP_TTL and now - _perp["tried"] >= PERP_BACKOFF:
+            _perp["tried"] = now
+            try:
+                _perp["price"], _perp["at"] = fetch_perp_price(), time.time()
+            except Exception as e:
+                print(f"[WARN] SOXL 추정가 조회 실패: {e}")
+        if time.time() - _perp["at"] > PERP_MAX_AGE:
+            return None, None
+        return _perp["price"], int(_perp["at"])
+
+
 # ── Flask 라우트 ─────────────────────────────────────────────────
 def _json(data):
     resp = jsonify(data)
@@ -531,6 +574,25 @@ def api_data():
                 return jsonify({"error": f"데이터 준비 중입니다. 잠시 후 다시 시도해주세요. ({e})"}), 503
             print(f"[ERROR] 갱신 실패, 이전 데이터 반환: {e}")
     return _json(data)
+
+
+@app.route("/api/soxl-now")
+def api_soxl_now():
+    """장 마감 중에만 SOXL 추정가를 준다. 등락률은 직전 정규장 종가 대비."""
+    none = {"price": None}
+    with CACHE_LOCK:
+        data = CACHE["data"]
+    if not data or data["market_status"] != "closed" or not data["soxl"]["price"]:
+        return _json(none)
+    price, at = soxl_perp()
+    if price is None:
+        return _json(none)
+    base = data["soxl"]["price"]
+    chg  = (price - base) / base * 100
+    if abs(chg) > PERP_MAX_CHG:
+        print(f"[WARN] SOXL 추정가가 종가와 너무 다름: {price} vs {base}")
+        return _json(none)
+    return _json({"price": round(price, 2), "changePercent": round(chg, 2), "at": at})
 
 
 @app.route("/api/refresh", methods=["POST"])
