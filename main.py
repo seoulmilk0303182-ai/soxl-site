@@ -215,7 +215,7 @@ SPARK_CHUNK = 20
 QUOTE_URL   = "https://query2.finance.yahoo.com/v7/finance/quote"
 QUOTE_FIELDS = ",".join([
     "symbol", "marketState", "gmtOffSetMilliseconds",
-    "regularMarketPrice", "regularMarketPreviousClose",
+    "regularMarketPrice", "regularMarketPreviousClose", "regularMarketTime",
     "preMarketPrice", "preMarketTime", "postMarketPrice", "postMarketTime",
 ])
 HTTP_TIMEOUT = 8   # gunicorn 기본 타임아웃(30초) 안에 두 소스를 모두 시도할 수 있게
@@ -329,7 +329,8 @@ def fetch_quotes_spark(tickers):
         q = price_and_change(session, _f(meta.get("regularMarketPrice")),
                              _f(meta.get("previousClose") or meta.get("chartPreviousClose")),
                              _f(last_p), ext_ok)
-        out[sym] = {**q, "marketState": session}
+        out[sym] = {**q, "marketState": session,
+                    "regularTime": int(_f(meta.get("regularMarketTime")))}
     return out
 
 
@@ -349,7 +350,8 @@ def fetch_quotes_v7(tickers):
         q_out  = price_and_change(session, _f(q.get("regularMarketPrice")),
                                   _f(q.get("regularMarketPreviousClose")), _f(ext), ext_ok)
         if q.get("symbol"):
-            out[q["symbol"]] = {**q_out, "marketState": session}
+            out[q["symbol"]] = {**q_out, "marketState": session,
+                                "regularTime": int(_f(q.get("regularMarketTime")))}
     return out
 
 
@@ -417,6 +419,8 @@ def collect_data():
         "next_refresh_at":   now + ttl,
         "weight_updated_at": int(_weight_cache["updated_at"]),
         "market_status":     market_status,
+        # 마지막 정규장 체결 시각 — 화면에 "며칠 자 종가"인지 표시하는 데 쓴다 (모르면 0)
+        "regular_time":      results.get("SOXX", {}).get("regularTime", 0),
     }
 
 
