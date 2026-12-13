@@ -135,6 +135,28 @@
   .session-badge.post   { color: #a78bfa; border-color: rgba(167,139,250,.3); background: rgba(167,139,250,.08); }
   .session-badge.closed { color: var(--muted); border-color: var(--bdr2); background: var(--bg3); }
 
+  /* 장 마감 중 SOXL 추정가 — 아래 "지난 정규장 결과"와 한눈에 구분되도록 색과 모양을 달리한다 */
+  .now-card {
+    background: rgba(167,139,250,.08); border: 1px solid rgba(167,139,250,.45);
+    border-radius: var(--rl); padding: 18px 22px; margin-bottom: 30px;
+  }
+  .now-lbl   { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .now-tag   { font-size: 11px; font-weight: 400; color: #c4b5fd; border: 1px solid rgba(167,139,250,.45); border-radius: 20px; padding: 1px 9px; }
+  .now-row   { display: flex; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; margin: 8px 0; }
+  .now-price { font-family: var(--mono); font-size: 34px; font-weight: 700; letter-spacing: -1px; line-height: 1.1; }
+  .now-chg   { font-family: var(--mono); font-size: 20px; font-weight: 700; }
+  .now-chg.up { color: var(--up); }
+  .now-chg.dn { color: var(--dn); }
+  .now-base  { font-size: 12px; color: var(--muted); }
+  .now-note  { font-size: 12px; color: var(--muted); line-height: 1.6; word-break: keep-all; }
+
+  .past-hdr    { border-top: 1px solid var(--bdr2); padding-top: 18px; margin-bottom: 14px; }
+  .past-hdr h2 { font-size: 15px; }
+  .past-hdr p  { font-size: 12px; color: var(--muted); margin-top: 4px; line-height: 1.6; word-break: keep-all; }
+  /* 지난 결과는 색을 가라앉혀 '지금' 숫자처럼 보이지 않게 */
+  .is-closed .etf-grid, .is-closed .verdict, .is-closed #chart { filter: saturate(.6) brightness(1.15); }
+  .etf-chg small { font-family: var(--sans); font-size: 11px; font-weight: 400; color: var(--muted); margin-left: 6px; }
+
   /* ETF CARDS */
   .etf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 20px; }
   .etf-card {
@@ -160,7 +182,7 @@
   .verdict {
     background: var(--bg2); border: 1px solid var(--bdr);
     border-radius: var(--rl); padding: 18px 22px;
-    margin-bottom: 22px; display: flex; gap: 14px; align-items: flex-start;
+    margin-bottom: 22px; display: flex; word-break: keep-all; gap: 14px; align-items: flex-start;
     transition: border-color .4s;
   }
   .verdict.up { border-color: var(--up-bd); }
@@ -368,6 +390,23 @@
 <main class="main">
   <div id="sessionBadge"></div>
 
+  <!-- 장 마감 중에만 보인다 -->
+  <section class="now-card" id="nowCard" hidden>
+    <div class="now-lbl">SOXL 지금 추정가 <span class="now-tag">24시간 선물 기준</span></div>
+    <div class="now-row">
+      <span class="now-price" id="nowPrice"></span>
+      <span class="now-chg" id="nowChg"></span>
+      <span class="now-base" id="nowBase"></span>
+    </div>
+    <p class="now-note">실제 SOXL 체결가가 아니에요. SOXL을 따라 24시간 거래되는 해외 선물(Hyperliquid) 가격이라
+    주간거래·프리장 가격과 다를 수 있어요. <span id="nowAt"></span></p>
+  </section>
+
+  <div class="past-hdr" id="pastHdr" hidden>
+    <h2 id="pastTitle"></h2>
+    <p>아래 SOXX·SOXL·종목별 숫자는 모두 그날 하루의 변동이에요.<span id="pastNote" hidden> 위 추정가는 반영되지 않았어요.</span></p>
+  </div>
+
   <div class="etf-grid">
     <div class="etf-card" id="soxxCard">
       <div class="etf-tag">iShares SOXX</div>
@@ -391,7 +430,7 @@
   </div>
 
   <div class="toolbar">
-    <span class="sec-title">종목별 기여도</span>
+    <span class="sec-title" id="secTitle">종목별 기여도</span>
     <button class="fbtn active" id="btn-all" onclick="setFilter('all')">전체</button>
     <button class="fbtn"        id="btn-up"  onclick="setFilter('up')">상승 🔴</button>
     <button class="fbtn"        id="btn-dn"  onclick="setFilter('dn')">하락 🔵</button>
@@ -406,7 +445,7 @@
 
   <div class="tbl-hdr">
     <span>티커</span><span>종목명</span><span>기여도 바</span>
-    <span>비중</span><span>현재가</span><span>등락률</span><span>기여도</span>
+    <span>비중</span><span id="thPrice">현재가</span><span id="thChg">등락률</span><span>기여도</span>
   </div>
 
   <div id="chart">
@@ -424,6 +463,7 @@
     * 기여도 = 종목 등락률 × SOXX 비중 (추정값). 실제 ETF 계산과 오차 있을 수 있음.<br>
     * 비중은 iShares 공식 보유내역(SOXX 30종목)을 매일 1회 자동 갱신. 주가는 장중 1분 · 마감 후 5분 주기.<br>
     * 프리장(Pre) · 정규장(Regular) · 애프터장(Post) 모두 지원. 등락률은 모든 세션에서 직전 정규장 종가 대비.<br>
+    * 장 마감 중 SOXL 추정가는 24시간 거래되는 무기한 선물(Hyperliquid) 가격으로, 실제 체결가가 아니며 종목별 기여도 계산에는 쓰지 않습니다.<br>
     * 프리장에 아직 체결이 없는 종목은 등락률을 <b>—</b> 로 표시합니다 (0%가 아님).<br>
     * SOXL은 일별 3× 레버리지이므로 장기 수익률이 SOXX×3과 다를 수 있음.
   </div>
@@ -443,24 +483,71 @@ const SESSION_LABEL = {
 };
 
 // 장 마감 중에 보이는 가격이 며칠 자 종가인지. 한국은 이미 다음 날일 수 있어 미국 날짜임을 밝힌다.
-let closeLabel = '직전 종가';
+let closeLabel = '직전 종가', closeDay = '';
 function setCloseLabel(regularTime) {
-  if (!regularTime) { closeLabel = '직전 종가'; return; }
+  if (!regularTime) { closeLabel = '직전 종가'; closeDay = ''; return; }
   const p = new Intl.DateTimeFormat('ko-KR', {
     timeZone: 'America/New_York', month: 'numeric', day: 'numeric', weekday: 'short',
   }).formatToParts(new Date(regularTime * 1000)).reduce((o, x) => (o[x.type] = x.value, o), {});
-  closeLabel = `미국 ${p.month}/${p.day}(${p.weekday}) 종가`;
+  closeDay   = `${p.month}/${p.day}(${p.weekday})`;
+  closeLabel = `미국 ${closeDay} 종가`;
 }
 
+// ── 장 마감 화면 ─────────────────────────────────────────────────
+// 장이 닫혀 있으면 SOXX·SOXL·종목 숫자는 전부 지난 정규장 것이다.
+// "지금 추정가"와 섞여 보이지 않도록 제목·표 머리글·문장 시제를 모두 바꾼다.
+let isClosed = false;
+function applyClosed(closed) {
+  isClosed = closed;
+  document.body.classList.toggle('is-closed', closed);
+  document.getElementById('pastHdr').hidden = !closed;
+  document.getElementById('pastTitle').textContent = '지난 정규장 결과' + (closeDay ? ` · 미국 ${closeDay}` : '');
+  document.getElementById('secTitle').textContent  = '종목별 기여도' + (closed && closeDay ? ` · ${closeDay}` : '');
+  document.getElementById('thPrice').textContent   = closed ? '종가' : '현재가';
+  document.getElementById('thChg').textContent     = closed ? '그날 등락' : '등락률';
+  if (!closed) showNow(null);
+}
+
+// ── SOXL 추정가 (장 마감 중, 24시간 선물 기준) ───────────────────
+let nowOkAt = 0;
+function showNow(d) {
+  document.getElementById('nowCard').hidden  = !d;
+  document.getElementById('pastNote').hidden = !d;
+  if (!d) return;
+  const up = d.changePercent >= 0, chg = document.getElementById('nowChg');
+  document.getElementById('nowPrice').textContent = '$' + d.price.toFixed(2);
+  chg.textContent = (up ? '+' : '') + d.changePercent.toFixed(2) + '%';
+  chg.className   = 'now-chg ' + (up ? 'up' : 'dn');
+  document.getElementById('nowBase').textContent = closeLabel + ' 대비';
+  document.getElementById('nowAt').textContent   =
+    new Date(d.at * 1000).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' }) + ' 기준';
+}
+
+async function loadNow() {
+  if (!isClosed) return;
+  try {
+    const res = await fetch('/api/soxl-now');
+    if (!res.ok) throw new Error(res.status);
+    const d = await res.json();
+    if (!isClosed) return;               // 기다리는 사이 프리장이 열렸다
+    showNow(d.price ? d : null);
+    nowOkAt = Date.now();
+  } catch (e) {
+    // 잠깐 끊긴 정도면 두고, 3분 넘게 못 받으면 '지금' 가격이 아니므로 숨긴다
+    if (Date.now() - nowOkAt > 180000) showNow(null);
+  }
+}
+setInterval(() => { if (document.visibilityState === 'visible') loadNow(); }, 30000);
+
 // ── 로고 + 헤더 테마 ─────────────────────────────────────────────
-function applyTheme(isUp) {
+function applyTheme(isUp, closed) {
   const soxlSpan = document.getElementById('logoSoxl');
   const verbSpan = document.getElementById('logoVerb');
   const badge    = document.getElementById('liveBadge');
   const hdr      = document.getElementById('hdr');
 
   soxlSpan.className = isUp ? 'up' : 'dn';
-  verbSpan.textContent = isUp ? '올라요' : '떨어져요';
+  verbSpan.textContent = closed ? (isUp ? '올랐어요' : '떨어졌어요') : (isUp ? '올라요' : '떨어져요');
   badge.className = 'live-badge ' + (isUp ? 'up' : 'dn');  // 장 마감이면 renderSession 이 회색으로 바꾼다
   hdr.className   = 'hdr ' + (isUp ? 'up-mode' : 'dn-mode');
 }
@@ -515,7 +602,7 @@ function renderSession(serverStatus) {
     reg:     ['🟢 정규장 (Regular Hours)', 'reg'],
     after:   ['🌙 애프터장 (After-Hours)', 'post'],
     post:    ['🌙 애프터장 (After-Hours)', 'post'],
-    closed:  [`⏸ 장 마감 — ${closeLabel} 기준`, 'closed'],
+    closed:  ['⏸ 장 마감', 'closed'],
   };
   // 서버가 market_status 를 내려주면 그걸 우선 사용 (더 정확함)
   if (serverStatus) lastServerStatus = serverStatus;
@@ -547,15 +634,18 @@ async function load(manual = false) {
 
     const soxlUp = (d.soxl.changePercent || 0) >= 0;
     setCloseLabel(d.regular_time);
-    const sLbl   = d.market_status === 'closed' ? closeLabel : (SESSION_LABEL[d.market_status] || '현재가');
+    const closed = d.market_status === 'closed';
+    applyClosed(closed);
+    const sLbl   = closed ? closeLabel : (SESSION_LABEL[d.market_status] || '현재가');
 
     renderETF('soxx', d.soxx, sLbl);
     renderETF('soxl', d.soxl, sLbl);
     allData = d.holdings || [];
     renderVerdict();
     renderChart();
-    applyTheme(soxlUp);  // ← 데이터 받은 후 테마 적용 (초기 하드코딩 없음)
+    applyTheme(soxlUp, closed);  // ← 데이터 받은 후 테마 적용 (초기 하드코딩 없음)
     renderSession(d.market_status);  // ← 서버가 판단한 정확한 장 상태 반영
+    loadNow();
 
     const ts  = d.updated_at        ? new Date(d.updated_at * 1000)        : new Date();
     const wts = d.weight_updated_at ? new Date(d.weight_updated_at * 1000) : null;
@@ -603,6 +693,11 @@ function renderETF(id, data, sessionLabel) {
   const el = document.getElementById(id + 'Chg');
   el.textContent = (isUp ? '+' : '') + c.toFixed(2) + '%';
   el.className = 'etf-chg ' + (isUp ? 'up' : 'dn');
+  if (isClosed) {
+    const day = document.createElement('small');
+    day.textContent = '그날 하루 변동';
+    el.append(day);
+  }
   document.getElementById(id + 'Card').className = 'etf-card ' + (isUp ? 'up' : 'dn');
 }
 
@@ -646,16 +741,18 @@ function renderVerdict() {
   const tot = allData.reduce((s,d) => s + d.contribution, 0);
   const isUp = tot >= 0;
   let icon, title, sub;
+  // 장 마감 중에는 지난 정규장 이야기이므로 날짜를 붙이고 과거형으로 쓴다
+  const past = isClosed, when = past ? (closeDay || '지난 정규장') + '엔 ' : '';
   if (isUp) {
     icon  = ROCKET_SVG;
     const t = ups[0], drag = dns[0];
-    title = t    ? `<b>${esc(t.ticker)}</b>(${esc(t.name)}) +${t.changePercent.toFixed(1)}% 덕에 올라요` : '전반적 상승';
-    sub   = drag ? `${esc(drag.ticker)}(${drag.changePercent.toFixed(1)}%)는 발목 잡는 중` : '하락 종목 없음';
+    title = t    ? `${when}<b>${esc(t.ticker)}</b>(${esc(t.name)}) +${t.changePercent.toFixed(1)}% 덕에 ${past ? '올랐어요' : '올라요'}` : '전반적 상승';
+    sub   = drag ? `${esc(drag.ticker)}(${drag.changePercent.toFixed(1)}%)는 ${past ? '발목을 잡았어요' : '발목 잡는 중'}` : '하락 종목 없음';
   } else {
     icon  = SKULL_SVG;
     const t = dns[0], hero = ups[0];
-    title = t    ? `<b>${esc(t.ticker)}</b>(${esc(t.name)}) ${t.changePercent.toFixed(1)}% 때문에 내려요` : '전반적 하락';
-    sub   = hero ? `${esc(hero.ticker)}(+${hero.changePercent.toFixed(1)}%)은 혼자 버티는 중` : '상승 종목 없음';
+    title = t    ? `${when}<b>${esc(t.ticker)}</b>(${esc(t.name)}) ${t.changePercent.toFixed(1)}% 때문에 ${past ? '내렸어요' : '내려요'}` : '전반적 하락';
+    sub   = hero ? `${esc(hero.ticker)}(+${hero.changePercent.toFixed(1)}%)은 혼자 ${past ? '버텼어요' : '버티는 중'}` : '상승 종목 없음';
   }
   const cls = isUp ? 'up' : 'dn';
   document.getElementById('verdict').className = 'verdict ' + cls;
@@ -727,7 +824,7 @@ function startCountdown() {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && nextAt > 0) {
     const s = nextAt - Math.floor(Date.now() / 1000);
-    if (s <= 0) load();
+    if (s <= 0) load(); else loadNow();
   }
 });
 
