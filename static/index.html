@@ -38,8 +38,9 @@
     --bdr:   rgba(255,255,255,0.07);
     --bdr2:  rgba(255,255,255,0.14);
     --text:  #ececec;
-    --muted: #72727d;
-    --dim:   #38383f;
+    /* 보조 글씨도 가장 밝은 배경(--bg3) 위에서 명암비 4.5 이상을 유지할 것 */
+    --muted: #a3a3ae;
+    --dim:   #8e8e99;
     --up:    #ff4d4d;
     --up-bg: rgba(255,77,77,0.09);
     --up-bd: rgba(255,77,77,0.28);
@@ -50,7 +51,7 @@
     --ok-bg: rgba(76,175,80,0.12);
     --ok-bd: rgba(76,175,80,0.35);
     /* 웹폰트가 도착하기 전에도 시스템 한글 폰트로 즉시 렌더 */
-    --mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+    --mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Consolas, 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', monospace;
     --sans: 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
     --r: 10px; --rl: 16px;
   }
@@ -220,7 +221,7 @@
   .toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
   .sec-title { font-family: var(--mono); font-size: 11px; color: var(--muted); letter-spacing: 1.5px; text-transform: uppercase; margin-right: auto; }
   .fbtn {
-    font-size: 12px; font-weight: 500; padding: 5px 14px; border-radius: 20px;
+    font-family: var(--sans); font-size: 12px; font-weight: 500; padding: 5px 14px; border-radius: 20px;
     border: 1px solid var(--bdr2); background: transparent; color: var(--muted);
     cursor: pointer; transition: all .2s;
   }
@@ -236,7 +237,7 @@
   .tbl-hdr {
     display: grid; grid-template-columns: 52px 100px 1fr 72px 64px 68px 72px;
     gap: 6px; padding: 0 10px 8px;
-    font-family: var(--mono); font-size: 10px; color: var(--dim);
+    font-family: var(--mono); font-size: 11px; color: var(--dim);
     letter-spacing: .8px; text-transform: uppercase;
     border-bottom: 1px solid var(--bdr); margin-bottom: 4px;
   }
@@ -266,23 +267,49 @@
   .r-contrib.dn { color: var(--dn); }
   /* 프리장에 아직 체결이 없는 종목 — 0% 로 오해하지 않도록 대시로 표시 */
   .r-chg.na, .r-contrib.na { color: var(--dim); font-weight: 400; }
-  .row.na .r-ticker, .row.na .r-name { opacity: .55; }
+  .row.na .r-ticker, .row.na .r-name { opacity: .8; }
 
   /* MISC */
   .loading { text-align: center; padding: 60px; color: var(--muted); font-family: var(--mono); font-size: 13px; }
   .spin-big { display: block; width: 30px; height: 30px; border: 2px solid var(--bdr2); border-top-color: var(--up); border-radius: 50%; margin: 0 auto 14px; animation: rot .8s linear infinite; }
   .err-box  { text-align: center; padding: 36px; background: var(--bg2); border-radius: var(--rl); border: 1px solid var(--up-bd); color: var(--up); font-family: var(--mono); font-size: 13px; }
-  .updated  { font-family: var(--mono); font-size: 10px; color: var(--dim); text-align: right; margin-bottom: 8px; }
+  .updated  { font-family: var(--mono); font-size: 11px; color: var(--dim); text-align: right; margin-bottom: 8px; word-break: keep-all; }
   .about    { margin-top: 40px; color: var(--muted); font-size: 13px; line-height: 1.8; word-break: keep-all; }
   .about h2 { font-size: 15px; color: var(--text); margin-bottom: 8px; }
   .footer   { margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--bdr); font-size: 11px; color: var(--dim); line-height: 1.8; }
 
+  /* 태블릿·좁은 창·폰 */
+  @media (max-width: 960px) {
+    /* 갱신 결과: 헤더에 자리가 없으니 헤더 바로 아래에 띄운다 */
+    .refresh-status {
+      position: absolute; top: calc(100% + 8px); left: 16px; right: 16px;
+      font-family: var(--sans); font-size: 13px; text-align: center; white-space: normal; word-break: keep-all;
+      padding: 10px 14px; transform: translateY(-6px);
+      box-shadow: 0 6px 20px rgba(0,0,0,.5);
+    }
+    .refresh-status.show { transform: translateY(0); }
+    /* 표 위에 겹쳐 뜨므로 반투명 배경 대신 불투명하게 */
+    .refresh-status.ok   { background: #16241a; }
+    .refresh-status.fail { background: #2b1517; }
+  }
+
   @media (max-width: 640px) {
     .etf-grid { grid-template-columns: 1fr; }
-    .tbl-hdr, .row { grid-template-columns: 48px 1fr 56px 60px; }
-    .tbl-hdr span:nth-child(2), .tbl-hdr span:nth-child(3),
-    .tbl-hdr span:nth-child(5), .row .r-name, .row .r-bar, .row .r-price { display: none; }
-    .refresh-status { display: none; }
+    .main { padding-left: 16px; padding-right: 16px; }
+
+    /* 표: 한 종목을 두 줄로 — 티커/종목명 | 현재가/비중 | 등락률 | 기여도 */
+    .tbl-hdr, .row { grid-template-columns: minmax(0, 1fr) 62px 58px 62px; row-gap: 2px; }
+    .tbl-hdr { align-items: center; letter-spacing: 0; }
+    .tbl-hdr span:nth-child(2), .tbl-hdr span:nth-child(3), .row .r-bar { display: none; }
+    .tbl-hdr span:nth-child(1), .r-ticker { grid-column: 1; grid-row: 1; }
+    .tbl-hdr span:nth-child(1)            { grid-row: 1 / 3; }
+    .r-name                               { grid-column: 1; grid-row: 2; }
+    .tbl-hdr span:nth-child(5), .r-price  { grid-column: 2; grid-row: 1; }
+    .tbl-hdr span:nth-child(4), .r-weight { grid-column: 2; grid-row: 2; }
+    .tbl-hdr span:nth-child(6), .r-chg    { grid-column: 3; grid-row: 1 / 3; }
+    .tbl-hdr span:nth-child(7), .r-contrib { grid-column: 4; grid-row: 1 / 3; }
+    .r-price  { color: var(--text); }
+    .r-weight { font-size: 11px; }
 
     /* 헤더: 좁은 화면에서 로고/버튼이 겹치거나 잘리지 않도록 2줄로 재배치 */
     .hdr {
@@ -321,7 +348,7 @@
   </div>
   <div class="hdr-r">
     <!-- 갱신 결과 토스트 -->
-    <div class="refresh-status" id="refreshStatus"></div>
+    <div class="refresh-status" id="refreshStatus" role="status"></div>
     <div class="countdown">
       <span class="dot"></span>
       <span id="cntdwn">로딩 중...</span>
@@ -412,8 +439,18 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g,
 // ETF 카드에 "지금 보고 있는 가격이 어느 장의 값인지" 표시.
 // 키는 서버가 내려주는 market_status 4종뿐이다.
 const SESSION_LABEL = {
-  pre: '프리장', regular: '현재가', after: '애프터장', closed: '전일 종가',
+  pre: '프리장', regular: '현재가', after: '애프터장',
 };
+
+// 장 마감 중에 보이는 가격이 며칠 자 종가인지. 한국은 이미 다음 날일 수 있어 미국 날짜임을 밝힌다.
+let closeLabel = '직전 종가';
+function setCloseLabel(regularTime) {
+  if (!regularTime) { closeLabel = '직전 종가'; return; }
+  const p = new Intl.DateTimeFormat('ko-KR', {
+    timeZone: 'America/New_York', month: 'numeric', day: 'numeric', weekday: 'short',
+  }).formatToParts(new Date(regularTime * 1000)).reduce((o, x) => (o[x.type] = x.value, o), {});
+  closeLabel = `미국 ${p.month}/${p.day}(${p.weekday}) 종가`;
+}
 
 // ── 로고 + 헤더 테마 ─────────────────────────────────────────────
 function applyTheme(isUp) {
@@ -424,7 +461,7 @@ function applyTheme(isUp) {
 
   soxlSpan.className = isUp ? 'up' : 'dn';
   verbSpan.textContent = isUp ? '올라요' : '떨어져요';
-  badge.className = 'live-badge ' + (isUp ? 'up' : 'dn');
+  badge.className = 'live-badge ' + (isUp ? 'up' : 'dn');  // 장 마감이면 renderSession 이 회색으로 바꾼다
   hdr.className   = 'hdr ' + (isUp ? 'up-mode' : 'dn-mode');
 }
 
@@ -445,11 +482,11 @@ function showRefreshStatus(ok, msg) {
   el.textContent = msg;
   el.className   = 'refresh-status show ' + (ok ? 'ok' : 'fail');
 
-  // 2.5초 후 숨기기 + 버튼 원복
+  // 잠시 후 숨기기 + 버튼 원복 (실패는 읽을 시간을 더 준다)
   statusTimer = setTimeout(() => {
     el.className = 'refresh-status ' + (ok ? 'ok' : 'fail');
     btn.classList.remove('flash-ok', 'flash-fail');
-  }, 2500);
+  }, ok ? 2500 : 5000);
 }
 
 // ── 마켓 세션 ────────────────────────────────────────────────────
@@ -478,7 +515,7 @@ function renderSession(serverStatus) {
     reg:     ['🟢 정규장 (Regular Hours)', 'reg'],
     after:   ['🌙 애프터장 (After-Hours)', 'post'],
     post:    ['🌙 애프터장 (After-Hours)', 'post'],
-    closed:  ['⏸ 장 마감 — 전일 종가 기준', 'closed'],
+    closed:  [`⏸ 장 마감 — ${closeLabel} 기준`, 'closed'],
   };
   // 서버가 market_status 를 내려주면 그걸 우선 사용 (더 정확함)
   if (serverStatus) lastServerStatus = serverStatus;
@@ -486,6 +523,11 @@ function renderSession(serverStatus) {
   const [label, cls] = map[key] || map.closed;
   document.getElementById('sessionBadge').innerHTML =
     `<div class="session-badge ${cls}">${label}</div>`;
+
+  // 장이 닫혀 있는데 LIVE 라고 하지 않는다
+  const live = document.getElementById('liveBadge');
+  live.textContent = cls === 'closed' ? '장 마감' : 'LIVE';
+  if (cls === 'closed') live.className = 'live-badge neutral';
 }
 
 // ── 데이터 로드 ──────────────────────────────────────────────────
@@ -504,7 +546,8 @@ async function load(manual = false) {
     if (d.error) throw new Error(d.error);
 
     const soxlUp = (d.soxl.changePercent || 0) >= 0;
-    const sLbl   = SESSION_LABEL[d.market_status] || '현재가';
+    setCloseLabel(d.regular_time);
+    const sLbl   = d.market_status === 'closed' ? closeLabel : (SESSION_LABEL[d.market_status] || '현재가');
 
     renderETF('soxx', d.soxx, sLbl);
     renderETF('soxl', d.soxl, sLbl);
@@ -518,7 +561,7 @@ async function load(manual = false) {
     const wts = d.weight_updated_at ? new Date(d.weight_updated_at * 1000) : null;
     let updTxt = '주가 갱신: ' + ts.toLocaleTimeString('ko-KR');
     if (d.market_status === 'closed') {
-      updTxt += '  ·  장 마감 — 전일 종가 표시 중';
+      updTxt += `  ·  장 마감 — ${closeLabel} 표시 중`;
     }
     const naCnt = allData.filter(x => x.quoted === false).length;
     if (naCnt) updTxt += `  ·  미체결 ${naCnt}종목(—)`;
@@ -539,7 +582,11 @@ async function load(manual = false) {
       document.getElementById('chart').innerHTML =
         `<div class="err-box">⚠️ ${esc(e.message)}<br><small>잠시 후 다시 시도합니다</small></div>`;
     }
-    if (manual) showRefreshStatus(false, `✗ 실패: ${e.message}`);
+    if (manual) {
+      // fetch 자체가 실패하면 브라우저가 영어 메시지(Failed to fetch 등)를 준다
+      const why = e instanceof TypeError ? '인터넷 연결을 확인해주세요' : e.message;
+      showRefreshStatus(false, `✗ 새로고침 실패 — ${why}` + (allData.length ? ' (이전 데이터 표시 중)' : ''));
+    }
     // 실패해도 자동갱신이 멈추지 않게 15초 뒤 재시도
     nextAt = Math.floor(Date.now() / 1000) + 15;
     startCountdown();
@@ -644,7 +691,7 @@ function renderChart() {
     const na   = d.quoted === false;
     const chgCell     = na ? '—' : `${sgn}${(d.changePercent||0).toFixed(2)}%`;
     const contribCell = na ? '—' : `${sgn}${(d.contribution||0).toFixed(3)}%p`;
-    const tip  = na ? ' title="아직 체결 없음 (전일 종가 표시)"' : '';
+    const tip  = na ? ' title="아직 체결 없음 (직전 종가 표시)"' : '';
     return `<div class="row${na ? ' na' : ''}"${tip}>
       <div class="r-ticker">${esc(d.ticker)}</div>
       <div class="r-name">${esc(d.name)}</div>
