@@ -463,7 +463,7 @@
     * 기여도 = 종목 등락률 × SOXX 비중 (추정값). 실제 ETF 계산과 오차 있을 수 있음.<br>
     * 비중은 iShares 공식 보유내역(SOXX 30종목)을 매일 1회 자동 갱신. 주가는 장중 1분 · 마감 후 5분 주기.<br>
     * 프리장(Pre) · 정규장(Regular) · 애프터장(Post) 모두 지원. 등락률은 모든 세션에서 직전 정규장 종가 대비.<br>
-    * 장 마감 중 SOXL 추정가는 24시간 거래되는 무기한 선물(Hyperliquid) 가격으로, 실제 체결가가 아니며 종목별 기여도 계산에는 쓰지 않습니다.<br>
+    * 장 마감 중(프리장 첫 거래 전까지) SOXL 추정가는 24시간 거래되는 무기한 선물(Hyperliquid) 가격으로, 실제 체결가가 아니며 종목별 기여도 계산에는 쓰지 않습니다.<br>
     * 프리장에 아직 체결이 없는 종목은 등락률을 <b>—</b> 로 표시합니다 (0%가 아님).<br>
     * SOXL은 일별 3× 레버리지이므로 장기 수익률이 SOXX×3과 다를 수 있음.
   </div>
@@ -496,19 +496,20 @@ function setCloseLabel(regularTime) {
 // ── 장 마감 화면 ─────────────────────────────────────────────────
 // 장이 닫혀 있으면 SOXX·SOXL·종목 숫자는 전부 지난 정규장 것이다.
 // "지금 추정가"와 섞여 보이지 않도록 제목·표 머리글·문장 시제를 모두 바꾼다.
-let isClosed = false;
-function applyClosed(closed) {
+let isClosed = false, useNow = false;   // useNow: 추정가를 보여줄 때 (장 마감 중 + 프리장 SOXL 첫 거래 전)
+function applyClosed(closed, waiting) {
   isClosed = closed;
+  useNow   = closed || waiting;
   document.body.classList.toggle('is-closed', closed);
   document.getElementById('pastHdr').hidden = !closed;
   document.getElementById('pastTitle').textContent = '지난 정규장 결과' + (closeDay ? ` · 미국 ${closeDay}` : '');
   document.getElementById('secTitle').textContent  = '종목별 기여도' + (closed && closeDay ? ` · ${closeDay}` : '');
   document.getElementById('thPrice').textContent   = closed ? '종가' : '현재가';
   document.getElementById('thChg').textContent     = closed ? '그날 등락' : '등락률';
-  if (!closed) showNow(null);
+  if (!useNow) showNow(null);
 }
 
-// ── SOXL 추정가 (장 마감 중, 24시간 선물 기준) ───────────────────
+// ── SOXL 추정가 (장 마감 중 + 프리장 첫 거래 전, 24시간 선물 기준) ───────────────────
 let nowOkAt = 0;
 function showNow(d) {
   document.getElementById('nowCard').hidden  = !d;
@@ -524,12 +525,12 @@ function showNow(d) {
 }
 
 async function loadNow() {
-  if (!isClosed) return;
+  if (!useNow) return;
   try {
     const res = await fetch('/api/soxl-now');
     if (!res.ok) throw new Error(res.status);
     const d = await res.json();
-    if (!isClosed) return;               // 기다리는 사이 프리장이 열렸다
+    if (!useNow) return;                 // 기다리는 사이 실제 가격이 나왔다
     showNow(d.price ? d : null);
     nowOkAt = Date.now();
   } catch (e) {
@@ -632,18 +633,19 @@ async function load(manual = false) {
     const d = await res.json();
     if (d.error) throw new Error(d.error);
 
-    const soxlUp = (d.soxl.changePercent || 0) >= 0;
     setCloseLabel(d.regular_time);
     const closed = d.market_status === 'closed';
-    applyClosed(closed);
+    // 프리장이 열렸어도 첫 거래 전이면 price 는 직전 종가, 등락률은 의미 없는 0 이다
+    const wait = x => d.market_status === 'pre' && x.quoted === false;
+    applyClosed(closed, wait(d.soxl));
     const sLbl   = closed ? closeLabel : (SESSION_LABEL[d.market_status] || '현재가');
 
-    renderETF('soxx', d.soxx, sLbl);
-    renderETF('soxl', d.soxl, sLbl);
+    renderETF('soxx', d.soxx, sLbl, wait(d.soxx));
+    renderETF('soxl', d.soxl, sLbl, wait(d.soxl));
     allData = d.holdings || [];
     renderVerdict();
     renderChart();
-    applyTheme(soxlUp, closed);  // ← 데이터 받은 후 테마 적용 (초기 하드코딩 없음)
+    applyTheme(((wait(d.soxl) ? d.soxx : d.soxl).changePercent || 0) >= 0, closed);  // ← 데이터 받은 후 테마 적용 (초기 하드코딩 없음)
     renderSession(d.market_status);  // ← 서버가 판단한 정확한 장 상태 반영
     loadNow();
 
@@ -686,13 +688,20 @@ async function load(manual = false) {
 }
 
 // ── ETF 카드 렌더 ────────────────────────────────────────────────
-function renderETF(id, data, sessionLabel) {
+function renderETF(id, data, sessionLabel, waiting) {
   const c = data.changePercent || 0, isUp = c >= 0;
   if (sessionLabel) document.getElementById(id + 'Lbl').textContent = sessionLabel;
   document.getElementById(id + 'Price').textContent = '$' + (data.price || 0).toFixed(2);
   const el = document.getElementById(id + 'Chg');
   el.textContent = (isUp ? '+' : '') + c.toFixed(2) + '%';
   el.className = 'etf-chg ' + (isUp ? 'up' : 'dn');
+  if (waiting) {
+    document.getElementById(id + 'Lbl').textContent = closeLabel;
+    el.className = 'etf-chg';
+    el.innerHTML = '<small style="margin:0">프리장 첫 거래를 기다리는 중</small>';
+    document.getElementById(id + 'Card').className = 'etf-card';
+    return;
+  }
   if (isClosed) {
     const day = document.createElement('small');
     day.textContent = '그날 하루 변동';
