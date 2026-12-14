@@ -133,6 +133,7 @@
   .session-badge.pre    { color: #f0a500; border-color: rgba(240,165,0,.3); background: rgba(240,165,0,.08); }
   .session-badge.reg    { color: var(--ok); border-color: rgba(76,175,80,.3); background: rgba(76,175,80,.08); }
   .session-badge.post   { color: #a78bfa; border-color: rgba(167,139,250,.3); background: rgba(167,139,250,.08); }
+  .session-badge.ovn    { color: #2dd4bf; border-color: rgba(45,212,191,.3); background: rgba(45,212,191,.08); }
   .session-badge.closed { color: var(--muted); border-color: var(--bdr2); background: var(--bg3); }
 
   /* 장 마감 중 SOXL 추정가 — 아래 "지난 정규장 결과"와 한눈에 구분되도록 색과 모양을 달리한다 */
@@ -257,7 +258,7 @@
 
   /* TABLE */
   .tbl-hdr {
-    display: grid; grid-template-columns: 52px 100px 1fr 72px 64px 68px 72px;
+    display: grid; grid-template-columns: 52px 150px 1fr 72px 64px 68px 72px;
     gap: 6px; padding: 0 10px 8px;
     font-family: var(--mono); font-size: 11px; color: var(--dim);
     letter-spacing: .8px; text-transform: uppercase;
@@ -266,7 +267,7 @@
   .tbl-hdr span:nth-child(n+3) { text-align: right; }
   .tbl-hdr span:nth-child(3)   { text-align: left; }
   .row {
-    display: grid; grid-template-columns: 52px 100px 1fr 72px 64px 68px 72px;
+    display: grid; grid-template-columns: 52px 150px 1fr 72px 64px 68px 72px;
     gap: 6px; align-items: center;
     padding: 7px 10px; border-radius: var(--r);
     transition: background .15s; margin-bottom: 2px;
@@ -274,6 +275,7 @@
   .row:hover { background: var(--bg2); }
   .r-ticker  { font-family: var(--mono); font-size: 13px; font-weight: 700; }
   .r-name    { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .r-name small { font-size: 10px; color: var(--dim); margin-left: 5px; }
   .r-bar     { display: flex; align-items: center; }
   .bar-track { flex: 1; height: 18px; background: rgba(255,255,255,.04); border-radius: 4px; overflow: hidden; }
   .bar-fill  { height: 100%; border-radius: 4px; min-width: 2px; transition: width .5s cubic-bezier(.4,0,.2,1); }
@@ -404,7 +406,7 @@
 
   <div class="past-hdr" id="pastHdr" hidden>
     <h2 id="pastTitle"></h2>
-    <p>아래 SOXX·SOXL·종목별 숫자는 모두 그날 하루의 변동이에요.<span id="pastNote" hidden> 위 추정가는 반영되지 않았어요.</span></p>
+    <p><span id="pastText"></span><span id="pastNote" hidden></span></p>
   </div>
 
   <div class="etf-grid">
@@ -461,10 +463,11 @@
 
   <div class="footer">
     * 기여도 = 종목 등락률 × SOXX 비중 (추정값). 실제 ETF 계산과 오차 있을 수 있음.<br>
-    * 비중은 iShares 공식 보유내역(SOXX 30종목)을 매일 1회 자동 갱신. 주가는 장중 1분 · 마감 후 5분 주기.<br>
-    * 프리장(Pre) · 정규장(Regular) · 애프터장(Post) 모두 지원. 등락률은 모든 세션에서 직전 정규장 종가 대비.<br>
-    * 장 마감 중(프리장 첫 거래 전까지) SOXL 추정가는 24시간 거래되는 무기한 선물(Hyperliquid) 가격으로, 실제 체결가가 아니며 종목별 기여도 계산에는 쓰지 않습니다.<br>
-    * 프리장에 아직 체결이 없는 종목은 등락률을 <b>—</b> 로 표시합니다 (0%가 아님).<br>
+    * 비중은 iShares 공식 보유내역(SOXX 30종목)을 매일 1회 자동 갱신. 주가는 장중·주간거래 1분 · 마감 후 5분 주기.<br>
+    * 프리장(Pre) · 정규장(Regular) · 애프터장(Post) · 주간거래(Overnight) 모두 지원. 등락률은 모든 세션에서 직전 정규장 종가 대비.<br>
+    * 장 마감·주간거래 중(프리장 첫 거래 전까지) SOXL 추정가는 24시간 거래되는 무기한 선물(Hyperliquid) 가격으로, 실제 체결가가 아니며 종목별 기여도 계산에는 쓰지 않습니다.<br>
+    * 주간거래는 거래가 적어 마지막 체결이 1시간 넘게 지난 종목은 이름 옆에 <b>N시간 전</b>으로 표시합니다.<br>
+    * 프리장·주간거래에 아직 체결이 없는 종목은 등락률을 <b>—</b> 로 표시합니다 (0%가 아님).<br>
     * SOXL은 일별 3× 레버리지이므로 장기 수익률이 SOXX×3과 다를 수 있음.
   </div>
 </main>
@@ -477,9 +480,9 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g,
   c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // ETF 카드에 "지금 보고 있는 가격이 어느 장의 값인지" 표시.
-// 키는 서버가 내려주는 market_status 4종뿐이다.
+// 키는 서버가 내려주는 market_status 이다.
 const SESSION_LABEL = {
-  pre: '프리장', regular: '현재가', after: '애프터장',
+  pre: '프리장', regular: '현재가', after: '애프터장', overnight: '주간거래',
 };
 
 // 장 마감 중에 보이는 가격이 며칠 자 종가인지. 한국은 이미 다음 날일 수 있어 미국 날짜임을 밝힌다.
@@ -496,20 +499,29 @@ function setCloseLabel(regularTime) {
 // ── 장 마감 화면 ─────────────────────────────────────────────────
 // 장이 닫혀 있으면 SOXX·SOXL·종목 숫자는 전부 지난 정규장 것이다.
 // "지금 추정가"와 섞여 보이지 않도록 제목·표 머리글·문장 시제를 모두 바꾼다.
-let isClosed = false, useNow = false;   // useNow: 추정가를 보여줄 때 (장 마감 중 + 프리장 SOXL 첫 거래 전)
-function applyClosed(closed, waiting) {
+// useNow: 추정가를 보여줄 때 (장 마감 중, 주간거래 중, 프리장 SOXL 첫 거래 전)
+let isClosed = false, useNow = false;
+function applyClosed(closed, waiting, overnight) {
   isClosed = closed;
   useNow   = closed || waiting;
   document.body.classList.toggle('is-closed', closed);
-  document.getElementById('pastHdr').hidden = !closed;
-  document.getElementById('pastTitle').textContent = '지난 정규장 결과' + (closeDay ? ` · 미국 ${closeDay}` : '');
+  document.getElementById('pastHdr').hidden = !(closed || overnight);
+  document.getElementById('pastTitle').textContent = overnight
+    ? '지금 주간거래 · 실제 체결가'
+    : '지난 정규장 결과' + (closeDay ? ` · 미국 ${closeDay}` : '');
+  document.getElementById('pastText').textContent = overnight
+    ? `아래 SOXX와 종목별 숫자는 실제로 거래된 가격이고, 등락률은 ${closeLabel} 대비예요.`
+    : '아래 SOXX·SOXL·종목별 숫자는 모두 그날 하루의 변동이에요.';
+  document.getElementById('pastNote').textContent = overnight
+    ? ' SOXL만 실제 가격을 받을 수 없어 위에 추정가로 보여드려요.'
+    : ' 위 추정가는 반영되지 않았어요.';
   document.getElementById('secTitle').textContent  = '종목별 기여도' + (closed && closeDay ? ` · ${closeDay}` : '');
   document.getElementById('thPrice').textContent   = closed ? '종가' : '현재가';
   document.getElementById('thChg').textContent     = closed ? '그날 등락' : '등락률';
   if (!useNow) showNow(null);
 }
 
-// ── SOXL 추정가 (장 마감 중 + 프리장 첫 거래 전, 24시간 선물 기준) ───────────────────
+// ── SOXL 추정가 (24시간 선물 기준) ───────────────────
 let nowOkAt = 0;
 function showNow(d) {
   document.getElementById('nowCard').hidden  = !d;
@@ -596,12 +608,13 @@ function marketSession() {
 let lastServerStatus = null;
 
 function renderSession(serverStatus) {
-  // 서버는 pre/regular/after/closed 를, 첫 화면용 marketSession() 은 reg/post 를 준다.
+  // 서버는 pre/regular/after/overnight/closed 를, 첫 화면용 marketSession() 은 reg/post 를 준다.
   const map = {
     pre:     ['🌅 프리장 (Pre-Market)',    'pre'],
     regular: ['🟢 정규장 (Regular Hours)', 'reg'],
     reg:     ['🟢 정규장 (Regular Hours)', 'reg'],
     after:   ['🌙 애프터장 (After-Hours)', 'post'],
+    overnight: ['🌏 주간거래 (Overnight)', 'ovn'],
     post:    ['🌙 애프터장 (After-Hours)', 'post'],
     closed:  ['⏸ 장 마감', 'closed'],
   };
@@ -635,14 +648,20 @@ async function load(manual = false) {
 
     setCloseLabel(d.regular_time);
     const closed = d.market_status === 'closed';
-    // 프리장이 열렸어도 첫 거래 전이면 price 는 직전 종가, 등락률은 의미 없는 0 이다
-    const wait = x => d.market_status === 'pre' && x.quoted === false;
-    applyClosed(closed, wait(d.soxl));
+    const night  = d.market_status === 'overnight';
+    // 프리장 첫 거래 전이거나 주간거래 가격이 없으면 price 는 직전 종가, 등락률은 의미 없는 0 이다
+    const wait = x => (night || d.market_status === 'pre') && x.quoted === false;
+    applyClosed(closed, wait(d.soxl), night);
     const sLbl   = closed ? closeLabel : (SESSION_LABEL[d.market_status] || '현재가');
 
-    renderETF('soxx', d.soxx, sLbl, wait(d.soxx));
-    renderETF('soxl', d.soxl, sLbl, wait(d.soxl));
+    renderETF('soxx', d.soxx, sLbl, wait(d.soxx), night);
+    renderETF('soxl', d.soxl, sLbl, wait(d.soxl), night);
     allData = d.holdings || [];
+    // 거래가 뜸한 종목은 한참 전 가격일 수 있다 — 1시간 넘었으면 표에 적어준다
+    allData.forEach(x => {
+      const h = x.trade_time ? Math.floor((d.updated_at - x.trade_time) / 3600) : 0;
+      x.old = h >= 1 ? h + '시간 전' : '';
+    });
     renderVerdict();
     renderChart();
     applyTheme(((wait(d.soxl) ? d.soxx : d.soxl).changePercent || 0) >= 0, closed);  // ← 데이터 받은 후 테마 적용 (초기 하드코딩 없음)
@@ -688,7 +707,7 @@ async function load(manual = false) {
 }
 
 // ── ETF 카드 렌더 ────────────────────────────────────────────────
-function renderETF(id, data, sessionLabel, waiting) {
+function renderETF(id, data, sessionLabel, waiting, overnight) {
   const c = data.changePercent || 0, isUp = c >= 0;
   if (sessionLabel) document.getElementById(id + 'Lbl').textContent = sessionLabel;
   document.getElementById(id + 'Price').textContent = '$' + (data.price || 0).toFixed(2);
@@ -698,7 +717,7 @@ function renderETF(id, data, sessionLabel, waiting) {
   if (waiting) {
     document.getElementById(id + 'Lbl').textContent = closeLabel;
     el.className = 'etf-chg';
-    el.innerHTML = '<small style="margin:0">프리장 첫 거래를 기다리는 중</small>';
+    el.innerHTML = `<small style="margin:0">${overnight ? '주간거래 가격 없음 · 직전 종가예요' : '프리장 첫 거래를 기다리는 중'}</small>`;
     document.getElementById(id + 'Card').className = 'etf-card';
     return;
   }
@@ -800,7 +819,7 @@ function renderChart() {
     const tip  = na ? ' title="아직 체결 없음 (직전 종가 표시)"' : '';
     return `<div class="row${na ? ' na' : ''}"${tip}>
       <div class="r-ticker">${esc(d.ticker)}</div>
-      <div class="r-name">${esc(d.name)}</div>
+      <div class="r-name">${esc(d.name)}${d.old ? `<small title="마지막으로 거래된 때">${d.old}</small>` : ''}</div>
       <div class="r-bar"><div class="bar-track"><div class="bar-fill ${cls}" style="width:${na ? 0 : w}%"></div></div></div>
       <div class="r-weight">${(d.weight||0).toFixed(2)}%</div>
       <div class="r-price">$${(d.price||0).toFixed(2)}</div>
