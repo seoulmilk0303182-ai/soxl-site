@@ -1,11 +1,12 @@
 """
 시발 SOXL 왜 올라요? — 백엔드
 - 시세: 야후 spark(인증 불필요, 20종목/요청) → 실패 시 야후 quote(crumb 인증)
+- 장 마감 중 주간거래(뉴욕 20:00~04:00)가 열려 있으면 야후 quote 의 overnight 가격 사용
 - 프리장 / 정규장 / 애프터장 / 장 마감을 야후 거래 달력으로 판정,
   등락률은 모든 세션에서 직전 정규장 종가 대비로 직접 계산
 - 비중: iShares 공식 보유내역 CSV → stockanalysis → 내장 스냅샷
 - /api/data    → 유효하면 캐시 즉시, 만료됐으면 그 자리에서 갱신
-- /api/soxl-now → 장 마감 중 SOXL 추정가 (24시간 선물 기준, 없으면 price=null)
+- /api/soxl-now → 장 마감·주간거래 중 SOXL 추정가 (24시간 선물 기준, 없으면 price=null)
 - /api/refresh → 즉시 재수집 (수동 새로고침 버튼용) — 동시 요청은 하나로 합침
 - 백그라운드 워커: 10초 단위 체크 (장중 60초 / 마감 5분 주기 자동갱신)
 
@@ -70,6 +71,7 @@ CACHE_LOCK = threading.Lock()
 TTL_OPEN   = 60    # 프리/정규/애프터장: 1분마다 자동갱신
 TTL_CLOSED = 300   # 장 마감: 5분마다
 TTL_WAIT   = 20    # 프리장이 열렸는데 SOXL 첫 체결이 아직 없을 때: 추정가에서 실제 가격으로 빨리 넘어가도록
+OVERNIGHT_KEEP = 600  # 주간거래 조회가 실패해도 이 시간(초)까지는 직전 값을 유지
 MIN_REFRESH_GAP = 3   # 수동 새로고침 최소 간격(초) — 이보다 빠르면 캐시 반환
 
 _refresh_lock = threading.Lock()   # 동시 수동 새로고침을 하나로 합치기 위한 락
@@ -268,7 +270,7 @@ def price_and_change(session, reg, prev, ext, ext_ok):
     """
     if not reg:
         return {"price": 0, "changePercent": 0, "quoted": False}
-    if session == "pre":
+    if session in ("pre", "overnight"):
         # 오늘 정규장이 아직 없으니 reg 가 곧 어제 종가 = 기준가
         if not (ext and ext_ok):
             return {"price": round(reg, 2), "changePercent": 0, "quoted": False}
@@ -357,22 +359,50 @@ def fetch_quotes_v7(tickers):
     return out
 
 
+def fetch_quotes_overnight(tickers):
+    """주간거래(뉴욕 20:00~04:00) 시세. 지금 열려 있지 않거나 아직 체결이 없으면 None.
+
+    overnightPrice 는 야후 공식 문서에 없는 옵션이라 언제든 막힐 수 있다 — 실패하면 장 마감 화면으로 돌아간다.
+    SOXL 은 야후가 주간거래 가격을 주지 않아 quoted=False 로 남는다 (2026-12-14 확인).
+    """
+    if _yfdata is None:
+        return None
+    r = _yfdata.get_raw_json(QUOTE_URL, timeout=HTTP_TIMEOUT,
+                             params={"symbols": ",".join(tickers), "overnightPrice": "true"})
+    out = {}
+    for q in r.get("quoteResponse", {}).get("result", []):
+        if not q.get("symbol"):
+            continue
+        reg_t, t = _f(q.get("regularMarketTime")), _f(q.get("overnightMarketTime"))
+        # 정규장보다 뒤에 체결된 것만 이번 주간거래 가격이다 (지난밤 값이 남아 있을 수 있다)
+        is_open = (q.get("marketState") or "").upper() == "OVERNIGHT"
+        q_out = price_and_change("overnight", _f(q.get("regularMarketPrice")), 0,
+                                 _f(q.get("overnightMarketPrice")), is_open and t > reg_t > 0)
+        out[q["symbol"]] = {**q_out, "marketState": "overnight", "regularTime": int(reg_t),
+                            "tradeTime": int(t) if q_out["quoted"] else 0}
+    if not out.get("SOXX", {}).get("quoted"):
+        return None
+    return out
+
+
 QUOTE_SOURCES = (("spark", fetch_quotes_spark), ("quote", fetch_quotes_v7))
 
 
 def soxl_waiting(market_status, soxl):
-    """프리장은 열렸지만 SOXL 첫 체결이 아직 없는 상태인지 (이때 price 는 직전 종가)."""
-    return market_status == "pre" and not soxl["quoted"]
+    """장은 열렸지만 SOXL 실제 가격이 없는 상태인지 — 프리장 첫 체결 전, 주간거래 (이때 price 는 직전 종가)."""
+    return market_status in ("pre", "overnight") and not soxl["quoted"]
 
 
 def next_refresh(now, market_status, soxl_waiting):
-    if market_status != "closed":
+    if market_status not in ("closed", "overnight"):
         return now + (TTL_WAIT if soxl_waiting else TTL_OPEN)
     # 프리장은 뉴욕 04:00 = 서머타임이면 08:00, 아니면 09:00 UTC 에 열린다.
-    # 5분 주기를 기다리면 열린 뒤에도 '장 마감'으로 남으므로 두 시각 모두 맞춰서 한 번 더 확인한다.
+    # 주간거래는 뉴욕 20:00 = 00:00 또는 01:00 UTC — 첫 체결까지 잠깐 걸리므로 1분 반 뒤에도 확인한다.
+    # 주기를 그대로 기다리면 장이 바뀐 뒤에도 옛 상태로 남으므로 이 시각들에 맞춰 한 번 더 확인한다.
     midnight = now - now % 86400
-    opens = [t for t in (midnight + 8 * 3600 + 2, midnight + 9 * 3600 + 2) if t > now]
-    return min([now + TTL_CLOSED] + opens)
+    opens = [midnight + s for s in (90, 3602, 3690, 8 * 3600 + 2, 9 * 3600 + 2, 86402)]
+    ttl = TTL_CLOSED if market_status == "closed" else TTL_OPEN
+    return min([now + ttl] + [t for t in opens if t > now])
 
 
 # ── 전체 데이터 수집 ─────────────────────────────────────────────
@@ -396,6 +426,19 @@ def collect_data():
         raise RuntimeError("시세 조회 실패 (spark, quote 모두)")
 
     market_status = results.get("SOXX", {}).get("marketState", "closed")
+    if market_status == "closed":
+        try:
+            night = fetch_quotes_overnight(all_tickers)
+        except Exception as e:
+            print(f"[WARN] 주간거래 시세 조회 실패: {e}")
+            with CACHE_LOCK:
+                old = CACHE["data"]
+            # 잠깐 실패한 정도면 직전 주간거래 데이터를 유지한다 — 화면이 장 마감으로 오락가락하지 않게
+            if old and old["market_status"] == "overnight" and time.time() - old["updated_at"] < OVERNIGHT_KEEP:
+                raise
+            night = None
+        if night and len(night) >= len(all_tickers) // 2:
+            results, source, market_status = night, "overnight", "overnight"
 
     def etf(tk):
         d = results.get(tk, {})
@@ -411,6 +454,7 @@ def collect_data():
             "price":         q.get("price", 0),
             "changePercent": chg,
             "quoted":        q.get("quoted", False),
+            "trade_time":    q.get("tradeTime", 0),     # 주간거래 때만 — 오래된 체결인지 표시용
             "contribution":  round(chg * h["weight"] / 100, 5),
         })
     holding_data.sort(key=lambda x: abs(x["contribution"]), reverse=True)
@@ -524,8 +568,8 @@ def start_background():
     threading.Thread(target=background_worker, daemon=True).start()
 
 
-# ── 장 마감 중 SOXL 추정가 ────────────────────────────────────────
-# 야후는 프리장 전(한국 낮 시간) 가격을 주지 않고, 증권사 API 는 약관상 시세를 제3자에게 보여줄 수 없다.
+# ── 장 마감·주간거래 중 SOXL 추정가 ────────────────────────────────────────
+# 야후는 SOXL 의 주간거래(한국 낮 시간) 가격만 주지 않고, 증권사 API 는 약관상 시세를 제3자에게 보여줄 수 없다.
 # 그래서 SOXL 을 따라 24시간 거래되는 무기한 선물(Hyperliquid, xyz:SOXL)의 가격을 '추정가'로 쓴다.
 # 실제 체결가가 아니므로 정규장 데이터(CACHE)와 절대 섞지 않고 따로 내려준다.
 PERP_URL     = "https://api.hyperliquid.xyz/info"
@@ -594,7 +638,7 @@ def api_data():
 
 @app.route("/api/soxl-now")
 def api_soxl_now():
-    """장 마감 중과 프리장 첫 체결 전에만 SOXL 추정가를 준다. 등락률은 직전 정규장 종가 대비."""
+    """장 마감·주간거래 중과 프리장 첫 체결 전에만 SOXL 추정가를 준다. 등락률은 직전 정규장 종가 대비."""
     none = {"price": None}
     with CACHE_LOCK:
         data = CACHE["data"]
