@@ -69,6 +69,7 @@ CACHE_LOCK = threading.Lock()
 
 TTL_OPEN   = 60    # 프리/정규/애프터장: 1분마다 자동갱신
 TTL_CLOSED = 300   # 장 마감: 5분마다
+TTL_WAIT   = 20    # 프리장이 열렸는데 SOXL 첫 체결이 아직 없을 때: 추정가에서 실제 가격으로 빨리 넘어가도록
 MIN_REFRESH_GAP = 3   # 수동 새로고침 최소 간격(초) — 이보다 빠르면 캐시 반환
 
 _refresh_lock = threading.Lock()   # 동시 수동 새로고침을 하나로 합치기 위한 락
@@ -359,6 +360,21 @@ def fetch_quotes_v7(tickers):
 QUOTE_SOURCES = (("spark", fetch_quotes_spark), ("quote", fetch_quotes_v7))
 
 
+def soxl_waiting(market_status, soxl):
+    """프리장은 열렸지만 SOXL 첫 체결이 아직 없는 상태인지 (이때 price 는 직전 종가)."""
+    return market_status == "pre" and not soxl["quoted"]
+
+
+def next_refresh(now, market_status, soxl_waiting):
+    if market_status != "closed":
+        return now + (TTL_WAIT if soxl_waiting else TTL_OPEN)
+    # 프리장은 뉴욕 04:00 = 서머타임이면 08:00, 아니면 09:00 UTC 에 열린다.
+    # 5분 주기를 기다리면 열린 뒤에도 '장 마감'으로 남으므로 두 시각 모두 맞춰서 한 번 더 확인한다.
+    midnight = now - now % 86400
+    opens = [t for t in (midnight + 8 * 3600 + 2, midnight + 9 * 3600 + 2) if t > now]
+    return min([now + TTL_CLOSED] + opens)
+
+
 # ── 전체 데이터 수집 ─────────────────────────────────────────────
 def collect_data():
     t0          = time.time()
@@ -383,7 +399,8 @@ def collect_data():
 
     def etf(tk):
         d = results.get(tk, {})
-        return {"price": d.get("price", 0), "changePercent": d.get("changePercent", 0)}
+        return {"price": d.get("price", 0), "changePercent": d.get("changePercent", 0),
+                "quoted": d.get("quoted", False)}
 
     holding_data = []
     for h in holdings:
@@ -401,7 +418,6 @@ def collect_data():
     soxx = etf("SOXX")
     soxl = etf("SOXL")
     now  = int(time.time())
-    ttl  = TTL_CLOSED if market_status == "closed" else TTL_OPEN
     took = time.time() - t0
 
     print(
@@ -417,7 +433,7 @@ def collect_data():
         "soxl":              soxl,
         "holdings":          holding_data,
         "updated_at":        now,
-        "next_refresh_at":   now + ttl,
+        "next_refresh_at":   next_refresh(now, market_status, soxl_waiting(market_status, soxl)),
         "weight_updated_at": int(_weight_cache["updated_at"]),
         "market_status":     market_status,
         # 마지막 정규장 체결 시각 — 화면에 "며칠 자 종가"인지 표시하는 데 쓴다 (모르면 0)
@@ -578,12 +594,14 @@ def api_data():
 
 @app.route("/api/soxl-now")
 def api_soxl_now():
-    """장 마감 중에만 SOXL 추정가를 준다. 등락률은 직전 정규장 종가 대비."""
+    """장 마감 중과 프리장 첫 체결 전에만 SOXL 추정가를 준다. 등락률은 직전 정규장 종가 대비."""
     none = {"price": None}
     with CACHE_LOCK:
         data = CACHE["data"]
-    if not data or data["market_status"] != "closed" or not data["soxl"]["price"]:
+    if not data or not data["soxl"]["price"]:
         return _json(none)
+    if data["market_status"] != "closed" and not soxl_waiting(data["market_status"], data["soxl"]):
+        return _json(none)      # 실제 가격이 나오는 시간
     price, at = soxl_perp()
     if price is None:
         return _json(none)
