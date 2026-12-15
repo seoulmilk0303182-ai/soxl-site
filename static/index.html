@@ -764,6 +764,17 @@ const SKULL_SVG = `
   </g>
 </svg>`;
 
+// ── 조사 고르기 ──────────────────────────────────────────────────
+// 티커는 영문 알파벳·숫자를 읽는 소리로 받침을 판단한다 (L·M·N·R, 0·1·3·6·7·8 은 받침 있음)
+function hasBatchim(word) {
+  const c = String(word || '').trim().slice(-1);
+  if (!c) return false;
+  const code = c.charCodeAt(0);
+  if (code >= 0xAC00 && code <= 0xD7A3) return (code - 0xAC00) % 28 !== 0;
+  return 'LMNRlmnr013678'.includes(c);
+}
+function eunNeun(word) { return hasBatchim(word) ? '은' : '는'; }
+
 // ── 판정 렌더 ────────────────────────────────────────────────────
 function renderVerdict() {
   if (!allData.length) return;
@@ -778,12 +789,12 @@ function renderVerdict() {
     icon  = ROCKET_SVG;
     const t = ups[0], drag = dns[0];
     title = t    ? `${when}<b>${esc(t.ticker)}</b>(${esc(t.name)}) +${t.changePercent.toFixed(1)}% 덕에 ${past ? '올랐어요' : '올라요'}` : '전반적 상승';
-    sub   = drag ? `${esc(drag.ticker)}(${drag.changePercent.toFixed(1)}%)는 ${past ? '발목을 잡았어요' : '발목 잡는 중'}` : '하락 종목 없음';
+    sub   = drag ? `${esc(drag.ticker)}(${drag.changePercent.toFixed(1)}%)${eunNeun(drag.ticker)} ${past ? '발목을 잡았어요' : '발목 잡는 중'}` : '하락 종목 없음';
   } else {
     icon  = SKULL_SVG;
     const t = dns[0], hero = ups[0];
     title = t    ? `${when}<b>${esc(t.ticker)}</b>(${esc(t.name)}) ${t.changePercent.toFixed(1)}% 때문에 ${past ? '내렸어요' : '내려요'}` : '전반적 하락';
-    sub   = hero ? `${esc(hero.ticker)}(+${hero.changePercent.toFixed(1)}%)은 혼자 ${past ? '버텼어요' : '버티는 중'}` : '상승 종목 없음';
+    sub   = hero ? `${esc(hero.ticker)}(+${hero.changePercent.toFixed(1)}%)${eunNeun(hero.ticker)} 혼자 ${past ? '버텼어요' : '버티는 중'}` : '상승 종목 없음';
   }
   const cls = isUp ? 'up' : 'dn';
   document.getElementById('verdict').className = 'verdict ' + cls;
