@@ -389,7 +389,8 @@ QUOTE_SOURCES = (("spark", fetch_quotes_spark), ("quote", fetch_quotes_v7))
 
 
 def soxl_waiting(market_status, soxl):
-    """장은 열렸지만 SOXL 실제 가격이 없는 상태인지 — 프리장 첫 체결 전, 주간거래 (이때 price 는 직전 종가)."""
+    """장은 열렸지만 SOXL 실제 가격이 없는 상태인지 — 프리장 첫 체결 전 (이때 price 는 직전 종가).
+    주간거래 중 SOXL 카드는 지난 정규장 값이라 quoted=True 로 온다."""
     return market_status in ("pre", "overnight") and not soxl["quoted"]
 
 
@@ -426,6 +427,7 @@ def collect_data():
         raise RuntimeError("시세 조회 실패 (spark, quote 모두)")
 
     market_status = results.get("SOXX", {}).get("marketState", "closed")
+    day = results   # 주간거래로 바뀌어도 SOXX·SOXL 카드는 이 값(지난 정규장 하루 변동)을 쓴다
     if market_status == "closed":
         try:
             night = fetch_quotes_overnight(all_tickers)
@@ -441,7 +443,7 @@ def collect_data():
             results, source, market_status = night, "overnight", "overnight"
 
     def etf(tk):
-        d = results.get(tk, {})
+        d = day.get(tk, {})
         return {"price": d.get("price", 0), "changePercent": d.get("changePercent", 0),
                 "quoted": d.get("quoted", False)}
 
@@ -459,6 +461,8 @@ def collect_data():
         })
     holding_data.sort(key=lambda x: abs(x["contribution"]), reverse=True)
 
+    # 주간거래 중에도 SOXX·SOXL 은 지난 정규장 하루 변동을 그대로 보여준다.
+    # SOXL 은 주간거래 가격이 없어 SOXX 만 바꾸면 두 카드가 다른 시점이 되고, SOXL 지금 가격은 추정가 카드가 맡는다.
     soxx = etf("SOXX")
     soxl = etf("SOXL")
     now  = int(time.time())
@@ -644,7 +648,7 @@ def api_soxl_now():
         data = CACHE["data"]
     if not data or not data["soxl"]["price"]:
         return _json(none)
-    if data["market_status"] != "closed" and not soxl_waiting(data["market_status"], data["soxl"]):
+    if data["market_status"] not in ("closed", "overnight") and not soxl_waiting(data["market_status"], data["soxl"]):
         return _json(none)      # 실제 가격이 나오는 시간
     price, at = soxl_perp()
     if price is None:
